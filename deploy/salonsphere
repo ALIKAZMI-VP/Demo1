@@ -1,0 +1,61 @@
+#!/usr/bin/env bash
+# Everyday commands for a SalonSphere server. Installed as /usr/local/bin/salonsphere.
+set -Eeuo pipefail
+export PATH=/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin
+HOME_DIR=/opt/salonsphere
+BACKUPS=/var/backups/salonsphere
+KEEP_DAYS=14
+
+usage() {
+    cat <<'EOF'
+sudo salonsphere create-salon     create a salon and its owner login
+sudo salonsphere make-admin       create the super admin login, or set its password
+sudo salonsphere settings         edit email and other settings, then restart
+sudo salonsphere status           is it running?
+sudo salonsphere logs             recent messages and errors
+sudo salonsphere restart          restart the backend
+sudo salonsphere backup           save a copy of the database now
+sudo salonsphere restore FILE     replace all current data with a backup
+EOF
+}
+
+[[ $EUID -eq 0 ]] || { echo "Run this with sudo." >&2; exit 1; }
+as_postgres() { (cd / && runuser -u postgres -- "$@"); }
+in_app() { (cd "$HOME_DIR/app/backend" && runuser -u salonsphere -- env HOME="$HOME_DIR/cache" PYTHONDONTWRITEBYTECODE=1 "$HOME_DIR/venv/bin/python" "$@"); }
+
+backup() {
+    local file="$BACKUPS/salonsphere-$(date +%Y%m%d-%H%M%S).dump"
+    (umask 077; as_postgres pg_dump -Fc salonsphere >"$file.part")
+    mv "$file.part" "$file"
+    find "$BACKUPS" -name 'salonsphere-*.dump' -mtime +"$KEEP_DAYS" -delete
+    echo "Saved $file"
+}
+
+case ${1:-help} in
+    create-salon) in_app -m app.create_salon ;;
+    make-admin) in_app -m app.make_admin ;;
+    settings) "${EDITOR:-nano}" /etc/salonsphere/settings.env; systemctl restart salonsphere; echo "Restarted." ;;
+    status) systemctl --no-pager status salonsphere caddy postgresql || true ;;
+    logs) journalctl --no-pager -u salonsphere -u caddy -n "${2:-100}" ;;
+    restart) systemctl restart salonsphere; echo "Restarted." ;;
+    backup) backup ;;
+    restore)
+        file=${2:-}
+        [[ -f $file ]] || { echo "Give a backup file. You have:"; ls -1 "$BACKUPS"; exit 1; }
+        as_postgres pg_restore --list >/dev/null <"$file" || { echo "This is not a SalonSphere backup."; exit 1; }
+        read -rp "This replaces ALL current data with $file. Type YES to continue: " answer
+        [[ $answer == YES ]] || { echo "Nothing was changed."; exit 1; }
+        backup
+        # Restore into a new database first, so a bad file cannot damage the current one.
+        as_postgres dropdb --if-exists salonsphere_restore
+        as_postgres createdb -O salonsphere salonsphere_restore
+        as_postgres pg_restore --exit-on-error -d salonsphere_restore <"$file"
+        systemctl stop salonsphere
+        as_postgres dropdb --force salonsphere
+        as_postgres psql -qc "ALTER DATABASE salonsphere_restore RENAME TO salonsphere"
+        in_app -m alembic upgrade head
+        systemctl start salonsphere
+        echo "Restored." ;;
+    help|--help|-h) usage ;;
+    *) usage; exit 1 ;;
+esac

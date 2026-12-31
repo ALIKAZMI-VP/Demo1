@@ -1,0 +1,26 @@
+[Unit]
+Description=SalonSphere backend
+After=network-online.target postgresql.service
+Wants=network-online.target
+Requires=postgresql.service
+
+[Service]
+User=salonsphere
+Group=salonsphere
+WorkingDirectory=/opt/salonsphere/app/backend
+Environment=PYTHONDONTWRITEBYTECODE=1
+# One process: login limits, booking limits and the email worker live in memory.
+ExecStart=/opt/salonsphere/venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --proxy-headers --forwarded-allow-ips 127.0.0.1
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+
+[Install]
+WantedBy=multi-user.target
