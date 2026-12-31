@@ -1,0 +1,33 @@
+# Serves the built pages on Railway and passes /api to the backend, so the browser sees one
+# address and sends the sign-in cookie. Railpack uses this file instead of its own.
+# Needs API_UPSTREAM (backend host:port) and an empty VITE_API_URL.
+{
+	admin off
+	persist_config off
+	auto_https off
+}
+
+:{$PORT:80} {
+	respond /health 200
+
+	header {
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy strict-origin-when-cross-origin
+		-Server
+	}
+
+	handle /api/* {
+		reverse_proxy {$API_UPSTREAM} {
+			# The visitor's address as Railway saw it, for sign-in limits and the audit log.
+			header_up X-Forwarded-For {header.X-Real-IP}
+		}
+	}
+
+	handle {
+		root * {$WEB_ROOT:/app/dist}
+		encode zstd gzip
+		file_server
+		try_files {path} /index.html
+	}
+}
