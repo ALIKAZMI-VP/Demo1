@@ -196,3 +196,5 @@ Run the tests after the first start. They use a separate SQLite file, not your r
 cd frontend
 npm.cmd run build
 ```
+#   D e m o 1  
+ 
